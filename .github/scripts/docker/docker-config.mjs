@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { appendFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 class BuildContext {
   constructor() {
@@ -52,6 +53,13 @@ class BuildContext {
       case 'release':
         if (!version) throw new Error('Version required for release');
         context.version = version;
+        // Release types:
+        // - stable: Production releases (v2.x)
+        // - 1: V1 maintenance releases (v1.x) - behaves like stable
+        // - beta: Beta/RC releases (prereleases)
+        // - nightly: Nightly builds
+        // - dev: Development builds
+        // - branch: Branch-specific builds
         context.release_type = releaseType || 'stable';
         context.push_to_docker = true;
         break;
@@ -125,7 +133,7 @@ class BuildContext {
 }
 
 // CLI - Simple argument parsing
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (fileURLToPath(import.meta.url) === process.argv[1]) {
   const args = process.argv.slice(2);
   const getArg = (name) => {
     const index = args.indexOf(`--${name}`);
