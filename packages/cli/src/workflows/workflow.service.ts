@@ -15,6 +15,7 @@ import {
 	WorkflowTagMappingRepository,
 	SharedWorkflowRepository,
 	WorkflowRepository,
+	WorkflowPublishHistoryRepository,
 } from '@n8n/db';
 import { Service } from '@n8n/di';
 import type { Scope } from '@n8n/permissions';
@@ -76,6 +77,7 @@ export class WorkflowService {
 		private readonly globalConfig: GlobalConfig,
 		private readonly folderRepository: FolderRepository,
 		private readonly workflowFinderService: WorkflowFinderService,
+		private readonly workflowPublishHistoryRepository: WorkflowPublishHistoryRepository,
 	) {}
 
 	async getMany(
@@ -483,6 +485,12 @@ export class WorkflowService {
 		try {
 			await this.externalHooks.run('workflow.activate', [workflow]);
 			await this.activeWorkflowManager.add(workflowId, mode);
+			await this.workflowPublishHistoryRepository.addRecord({
+				workflowId,
+				versionId: workflow.versionId,
+				status: 'activated',
+				userId: user.id,
+			});
 		} catch (error) {
 			await this.workflowRepository.update(workflowId, rollbackPayload);
 
@@ -620,6 +628,13 @@ export class WorkflowService {
 			activeVersionId: null,
 		});
 
+		await this.workflowPublishHistoryRepository.addRecord({
+			workflowId,
+			versionId: workflow.activeVersionId,
+			status: 'deactivated',
+			userId: user.id,
+		});
+
 		// Update the workflow object for response
 		workflow.active = false;
 		workflow.activeVersionId = null;
@@ -703,6 +718,12 @@ export class WorkflowService {
 
 		if (workflow.activeVersionId !== null) {
 			await this.activeWorkflowManager.remove(workflowId);
+			await this.workflowPublishHistoryRepository.addRecord({
+				workflowId,
+				versionId: workflow.versionId,
+				status: 'deactivated',
+				userId: user.id,
+			});
 		}
 
 		const versionId = uuid();

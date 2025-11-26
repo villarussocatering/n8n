@@ -73,6 +73,7 @@ describe('SourceControlImportService', () => {
 		folderRepository,
 		mock<InstanceSettings>({ n8nFolder: '/mock/n8n' }),
 		sourceControlScopedService,
+		mock(),
 	);
 
 	const globMock = fastGlob.default as unknown as jest.Mock<Promise<string[]>, string[]>;
@@ -391,7 +392,7 @@ describe('SourceControlImportService', () => {
 				['id'],
 			);
 			expect(activeWorkflowManager.remove).toHaveBeenCalledWith('workflow1');
-			expect(activeWorkflowManager.add).toHaveBeenCalledWith('workflow1', 'activate');
+			expect(activeWorkflowManager.add).toHaveBeenCalledWith('workflow1', 'update');
 		});
 
 		it('should deactivate archived workflows even if they were previously active', async () => {
