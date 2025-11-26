@@ -514,15 +514,17 @@ export class WorkflowService {
 	 * Activates a workflow by setting its activeVersionId and adding it to the active workflow manager.
 	 * @param user - The user activating the workflow
 	 * @param workflowId - The ID of the workflow to activate
-	 * @param versionId - The version ID to activate
+	 * @param options - Optional versionId, name and description updates
+	 * @param publicApi - Whether this is called from the public API (affects event emission)
 	 * @returns The activated workflow
 	 */
 	async activateWorkflow(
 		user: User,
 		workflowId: string,
-		versionId: string,
-		options?: { name?: string; description?: string },
+		options?: { versionId?: string; name?: string; description?: string },
+		publicApi: boolean = false,
 	): Promise<WorkflowEntity> {
+		const isDraftPublishEnabled = this.globalConfig.workflows.draftPublishEnabled;
 		const workflow = await this.workflowFinderService.findWorkflowForUser(
 			workflowId,
 			user,
@@ -540,7 +542,11 @@ export class WorkflowService {
 			);
 		}
 
-		if (workflow.activeVersionId === versionId) {
+		const versionToActivate = isDraftPublishEnabled
+			? (options?.versionId ?? workflow.versionId)
+			: workflow.versionId;
+
+		if (workflow.activeVersionId === versionToActivate) {
 			return workflow;
 		}
 
@@ -548,16 +554,10 @@ export class WorkflowService {
 		const activationMode = wasActive ? 'update' : 'activate';
 
 		await this.workflowRepository.update(workflowId, {
-			activeVersionId: versionId,
+			activeVersionId: versionToActivate,
 			active: true,
+			updatedAt: workflow.updatedAt,
 		});
-
-		if (options) {
-			const updateFields: WorkflowHistoryUpdate = {};
-			if (options.name !== undefined) updateFields.name = options.name;
-			if (options.description !== undefined) updateFields.description = options.description;
-			await this.workflowHistoryService.updateVersion(versionId, workflowId, updateFields);
-		}
 
 		const updatedWorkflow = await this.workflowRepository.findOne({
 			where: { id: workflowId },
@@ -572,14 +572,36 @@ export class WorkflowService {
 			user,
 			workflowId,
 			workflow: updatedWorkflow,
-			publicApi: false,
+			publicApi,
 		});
 
-		await this._addToActiveWorkflowManager(user, workflowId, updatedWorkflow, activationMode, {
-			active: workflow.active,
-			activeVersionId: workflow.activeVersionId,
-			activeVersion: workflow.activeVersion,
-		});
+		await this._addToActiveWorkflowManager(
+			user,
+			workflowId,
+			updatedWorkflow,
+			activationMode,
+			isDraftPublishEnabled
+				? {
+						active: workflow.active,
+						activeVersionId: workflow.activeVersionId,
+						activeVersion: workflow.activeVersion,
+					}
+				: {
+						active: false,
+						activeVersionId: null,
+						activeVersion: null,
+					},
+		);
+
+		if (
+			isDraftPublishEnabled &&
+			(options?.name !== undefined || options?.description !== undefined)
+		) {
+			const updateFields: WorkflowHistoryUpdate = {};
+			if (options.name !== undefined) updateFields.name = options.name;
+			if (options.description !== undefined) updateFields.description = options.description;
+			await this.workflowHistoryService.updateVersion(versionToActivate, workflowId, updateFields);
+		}
 
 		return updatedWorkflow;
 	}
@@ -588,9 +610,14 @@ export class WorkflowService {
 	 * Deactivates a workflow by removing it from the active workflow manager and setting activeVersionId to null.
 	 * @param user - The user deactivating the workflow
 	 * @param workflowId - The ID of the workflow to deactivate
+	 * @param publicApi - Whether this is called from the public API (affects event emission)
 	 * @returns The deactivated workflow
 	 */
-	async deactivateWorkflow(user: User, workflowId: string): Promise<WorkflowEntity> {
+	async deactivateWorkflow(
+		user: User,
+		workflowId: string,
+		publicApi: boolean = false,
+	): Promise<WorkflowEntity> {
 		const workflow = await this.workflowFinderService.findWorkflowForUser(
 			workflowId,
 			user,
@@ -618,6 +645,7 @@ export class WorkflowService {
 		await this.workflowRepository.update(workflowId, {
 			active: false,
 			activeVersionId: null,
+			updatedAt: workflow.updatedAt,
 		});
 
 		// Update the workflow object for response
@@ -629,7 +657,7 @@ export class WorkflowService {
 			user,
 			workflowId,
 			workflow,
-			publicApi: false,
+			publicApi,
 		});
 
 		return workflow;

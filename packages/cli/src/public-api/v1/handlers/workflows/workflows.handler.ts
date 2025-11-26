@@ -10,6 +10,7 @@ import { v4 as uuid } from 'uuid';
 import { z } from 'zod';
 
 import { ActiveWorkflowManager } from '@/active-workflow-manager';
+import { NotFoundError } from '@/errors/response-errors/not-found.error';
 import { EventService } from '@/events/event.service';
 import { ExternalHooks } from '@/external-hooks';
 import {
@@ -24,8 +25,6 @@ import { EnterpriseWorkflowService } from '@/workflows/workflow.service.ee';
 
 import {
 	getWorkflowById,
-	setWorkflowAsActive,
-	setWorkflowAsInactive,
 	updateWorkflow,
 	createWorkflow,
 	parseTagNames,
@@ -365,61 +364,26 @@ export = {
 		projectScope('workflow:update', 'workflow'),
 		async (req: WorkflowRequest.Activate, res: express.Response): Promise<express.Response> => {
 			const { id } = req.params;
+			const { versionId, name, description } = req.body;
 
-			const workflow = await Container.get(WorkflowFinderService).findWorkflowForUser(
-				id,
-				req.user,
-				['workflow:update'],
-				{ includeActiveVersion: true },
-			);
-
-			if (!workflow) {
-				// user trying to access a workflow they do not own
-				// or workflow does not exist
-				return res.status(404).json({ message: 'Not Found' });
-			}
-
-			const activeVersionId = workflow.versionId;
-
-			const newVersionIsBeingActivated =
-				activeVersionId && activeVersionId !== workflow.activeVersion?.versionId;
-
-			if (!workflow.activeVersionId || newVersionIsBeingActivated) {
-				try {
-					// change the status to active in the DB
-					const activeVersion = await setWorkflowAsActive(req.user, workflow.id, activeVersionId);
-
-					await Container.get(ActiveWorkflowManager).add(workflow.id, 'activate');
-
-					// Update the workflow object for response
-					workflow.active = true;
-					workflow.activeVersionId = activeVersionId;
-					workflow.activeVersion = activeVersion;
-				} catch (error) {
-					// Rollback: restore previous state
-					await Container.get(WorkflowRepository).update(workflow.id, {
-						active: workflow.active,
-						activeVersion: workflow.activeVersion,
-						updatedAt: new Date(),
-					});
-
-					if (error instanceof Error) {
-						return res.status(400).json({ message: error.message });
-					}
-				}
-
-				Container.get(EventService).emit('workflow-activated', {
-					user: req.user,
-					workflowId: workflow.id,
-					workflow,
-					publicApi: true,
-				});
+			try {
+				const workflow = await Container.get(WorkflowService).activateWorkflow(
+					req.user,
+					id,
+					{ versionId, name, description },
+					true,
+				);
 
 				return res.json(workflow);
+			} catch (error) {
+				if (error instanceof NotFoundError) {
+					return res.status(404).json({ message: 'Not Found' });
+				}
+				if (error instanceof Error) {
+					return res.status(400).json({ message: error.message });
+				}
+				throw error;
 			}
-
-			// nothing to do as this version is already active
-			return res.json(workflow);
 		},
 	],
 	deactivateWorkflow: [
@@ -428,42 +392,23 @@ export = {
 		async (req: WorkflowRequest.Activate, res: express.Response): Promise<express.Response> => {
 			const { id } = req.params;
 
-			const workflow = await Container.get(WorkflowFinderService).findWorkflowForUser(
-				id,
-				req.user,
-				['workflow:update'],
-			);
-
-			if (!workflow) {
-				// user trying to access a workflow they do not own
-				// or workflow does not exist
-				return res.status(404).json({ message: 'Not Found' });
-			}
-
-			const activeWorkflowManager = Container.get(ActiveWorkflowManager);
-
-			if (workflow.activeVersionId) {
-				await activeWorkflowManager.remove(workflow.id);
-
-				await setWorkflowAsInactive(workflow.id);
-
-				// Update the workflow object for response
-				workflow.active = false;
-				workflow.activeVersionId = null;
-				workflow.activeVersion = null;
-
-				Container.get(EventService).emit('workflow-deactivated', {
-					user: req.user,
-					workflowId: workflow.id,
-					workflow,
-					publicApi: true,
-				});
+			try {
+				const workflow = await Container.get(WorkflowService).deactivateWorkflow(
+					req.user,
+					id,
+					true,
+				);
 
 				return res.json(workflow);
+			} catch (error) {
+				if (error instanceof NotFoundError) {
+					return res.status(404).json({ message: 'Not Found' });
+				}
+				if (error instanceof Error) {
+					return res.status(400).json({ message: error.message });
+				}
+				throw error;
 			}
-
-			// nothing to do as the workflow is already inactive
-			return res.json(workflow);
 		},
 	],
 	getWorkflowTags: [
